@@ -134,6 +134,7 @@ QSharedPointer<Book> ImportEPUB::GetBook(bool extract_metadata)
     // These mutate the m_Book object
     ReadOPF();
     AddObfuscatedButUndeclaredFonts(encrypted_files);
+    AddLocalMetadataLinkResourceNotInManifest();
     AddNonStandardAppleXML();
 
     m_Book->GetFolderKeeper()->SetGroupFolders(m_ManifestFilePaths, m_ManifestMediaTypes);
@@ -183,15 +184,19 @@ QSharedPointer<Book> ImportEPUB::GetBook(bool extract_metadata)
 
     bool autofix = ((ss.cleanOn() & CLEANON_OPEN) == CLEANON_OPEN);
     bool checkit = true;
-
-    QFuture<std::pair<HTMLResource*, bool> > html_future;
-    html_future = QtConcurrent::mapped(hresources, std::bind(InitialLoadAndCheckOneHTMLFile, std::placeholders::_1, checkit));
+    bool fix_preamble_made_changes = false;
+    QFuture<std::tuple<HTMLResource*, bool, bool> > html_future;
+    html_future = QtConcurrent::mapped(hresources, std::bind(InitialLoadAndCheckOneHTMLFile, std::placeholders::_1, checkit, autofix));
     for (int i = 0; i < html_future.results().count(); i++) {
-        std::pair<HTMLResource*, bool> res = html_future.resultAt(i);
-        if (!res.second) {
-            non_well_formed.append(res.first);
+        std::tuple<HTMLResource*, bool, bool> res = html_future.resultAt(i);
+        if (!std::get<1>(res)) {
+            non_well_formed.append(std::get<0>(res));
+        }
+        if (std::get<2>(res)) {
+            fix_preamble_made_changes = true;
         }
     }
+    
     if (!non_well_formed.isEmpty()) {
         QStringList problem_files;
         foreach(HTMLResource* htmlres, non_well_formed) {
@@ -273,7 +278,7 @@ QSharedPointer<Book> ImportEPUB::GetBook(bool extract_metadata)
     m_Book->GetFolderKeeper()->PerformInitialLoads();
 
     // If we have modified the book to add spine attribute, manifest item or NCX mark as changed.
-    m_Book->SetModified(GetLoadWarnings().count() > 0);
+    m_Book->SetModified((GetLoadWarnings().count() > 0) || fix_preamble_made_changes);
     QApplication::restoreOverrideCursor();
     return m_Book;
 }
@@ -362,6 +367,23 @@ void ImportEPUB::AddObfuscatedButUndeclaredFonts(const QHash<QString, QString> &
     }
 }
 
+void ImportEPUB::AddLocalMetadataLinkResourceNotInManifest()
+{
+   QDir opf_dir = QFileInfo(m_OPFFilePath).dir();
+   // Only add the path if it is not already included from the manifest
+   for(int i=0; i < m_MetadataLinkPaths.count(); i++) {
+       QString apath = m_MetadataLinkPaths.at(i);
+       // must do this unconditionally by epub spec for all hrefs
+       apath = apath.normalized(QString::NormalizationForm_C);
+       QString atype = m_MetadataLinkMTypes.at(i);
+       QMapIterator<QString, QString> valueSearch(m_Files);
+       if (!valueSearch.findNext(apath)) {
+           QString id = Utility::CreateUUID();
+           m_Files[ id ] = apath;
+           m_FileMimetypes[ id ] = atype;
+       }
+   }
+}
 
 // Another workaround for non-standard Apple files
 // At present it only handles com.apple.ibooks.display-options.xml, but any
@@ -701,7 +723,7 @@ void ImportEPUB::ReadOPF()
         }
 
         // epub3 look for linked metadata resources that are included inside the epub 
-        // but that are not and must not be included in the manifest
+        // but that are not and must not be included in the manifest unless xhtml files
         else if (opf_reader.name().compare(QLatin1String("link")) == 0) {
             ReadMetadataLinkElement(&opf_reader);
         }
@@ -777,7 +799,14 @@ void ImportEPUB::ReadMetadataLinkElement(QXmlStreamReader *opf_reader)
     if (!href.isEmpty()) {
         QUrl url = QUrl(href);
         if (url.isRelative()) {
-            // we have a local unmanifested metadata file to handle
+            QDir opf_dir = QFileInfo(m_OPFFilePath).dir();
+            QString path = opf_dir.absolutePath() + "/" + url.path();
+            if (mtype.isEmpty()) {
+                QFileInfo fi(path);
+                QString ext = fi.suffix().toLower();
+                mtype = MediaTypes::instance().GetMediaTypeFromExtension(ext, "");
+            }
+            // we have a local potentially unmanifested metadata file to handle
             // attempt to map deprecated record types into proper media-types
             if (relation == "marc21xml-record") {
                 mtype = "application/marcxml+xml";
@@ -795,12 +824,10 @@ void ImportEPUB::ReadMetadataLinkElement(QXmlStreamReader *opf_reader)
                 if (props == "onix") mtype = "application/xml;onix";
                 if (props == "xmp") mtype = "application/xml;xmp";
             }
-            QDir opf_dir = QFileInfo(m_OPFFilePath).dir();
-            QString path = opf_dir.absolutePath() + "/" + url.path();
+            // store away and only add to epub if it does not already exist in the manifest
             if (QFile::exists(path)) {
-                QString id = Utility::CreateUUID();
-                m_Files[ id ]  = opf_dir.relativeFilePath(path);
-                m_FileMimetypes[ id ] = mtype;
+                m_MetadataLinkPaths <<  opf_dir.relativeFilePath(path);
+                m_MetadataLinkMTypes <<  mtype;
             }
         }
     }
@@ -1127,11 +1154,13 @@ QString ImportEPUB::PrepareOPFForReading(const QString &source)
 }
 
 
-std::pair<HTMLResource*, bool> ImportEPUB::InitialLoadAndCheckOneHTMLFile(HTMLResource *hresource, bool checkit)
+std::tuple<HTMLResource*, bool, bool> ImportEPUB::InitialLoadAndCheckOneHTMLFile(HTMLResource *hresource,
+                                                                                 bool checkit,
+                                                                                 bool autofix)
 {
-    std::pair<HTMLResource*, bool> res;
-    res.first = hresource;
-    res.second = true;
+    std::tuple<HTMLResource*, bool, bool> res;
+    res = std::make_tuple(hresource, true, false);
+    bool changes_made = false;
 
     QString version = hresource->GetEpubVersion();
 
@@ -1140,13 +1169,21 @@ std::pair<HTMLResource*, bool> ImportEPUB::InitialLoadAndCheckOneHTMLFile(HTMLRe
         hresource->SetText(HTMLEncodingResolver::ReadHTMLFile(hresource->GetFullPath()));
     } catch (...) {
         if (checkit) {
-            res.second = false;
+            std::get<1>(res) = false;
             return res;
         }
     }
+    
     if (checkit) {
+        if (autofix) {
+            QString source = CleanSource::FixPreamble(hresource->GetText(), version, changes_made);
+            if (changes_made) {
+                hresource->SetText(source);
+                std::get<2>(res) = changes_made;
+            }
+        }
         if (!XhtmlDoc::IsDataWellFormed(hresource->GetText(),version)) {
-            res.second = false;
+            std::get<1>(res) = false;
             return res;
         } else {
             QString txt = hresource->GetText();
@@ -1161,7 +1198,7 @@ std::pair<HTMLResource*, bool> ImportEPUB::InitialLoadAndCheckOneHTMLFile(HTMLRe
                     ++uc;
                 }
                 if (lines < 5) {
-                    res.second = false;
+                    std::get<1>(res) = false;
                     return res;
                 };
             }

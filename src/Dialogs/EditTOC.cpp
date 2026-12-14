@@ -377,7 +377,7 @@ void EditTOC::MoveRight()
     StructureUserSelections();
     QItemSelection selection = ui.TOCTree->selectionModel()->selection();
     sortItemSelectionRanges(ui.TOCTree, selection);
-    
+
     // first walk selection to see if any items at at the boundary and abort the move
     // Can't move right (indent) if row above you is already your parent
     bool at_boundary = false;
@@ -388,7 +388,7 @@ void EditTOC::MoveRight()
         }
     }
     if (at_boundary) return;
-    
+
     // for (const QItemSelectionRange& range: selection) {
     //     qDebug() << "original range order: " << range.parent().row() << range.top() << range.bottom();
     // }
@@ -447,7 +447,7 @@ void EditTOC::MoveUp()
 	    }
     }
     if (at_boundary) return;
-    
+
     for (const QItemSelectionRange& range : selection) {
         QModelIndex parent = range.parent();
 	    QStandardItem *parent_item = m_TableOfContents->itemFromIndex(parent);

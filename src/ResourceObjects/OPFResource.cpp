@@ -32,9 +32,6 @@
 #include <QRegularExpressionMatch>
 #include <QDateTime>
 #include <QDebug>
-#if QT_VERSION >= QT_VERSION_CHECK(6,5,0)
-#include <QTimeZone>
-#endif
 
 #include "BookManipulation/CleanSource.h"
 #include "BookManipulation/XhtmlDoc.h"
@@ -1342,7 +1339,8 @@ void OPFResource::SetResourceAsCoverImage(ImageResource *image_resource)
     }
     // now walk the manifest removing all existing cover-image properties
     if (p.m_package.m_version.startsWith("3")) {
-        foreach(ManifestEntry man, p.m_manifest) {
+        for (int i = 0; i < p.m_manifest.count(); ++i) {
+            ManifestEntry man = p.m_manifest.at(i);
             QString properties = man.m_atts.value("properties", "");
             if (properties.contains("cover-image")) {
                 properties = properties.remove("cover-image");
@@ -1351,7 +1349,7 @@ void OPFResource::SetResourceAsCoverImage(ImageResource *image_resource)
                 if (!properties.isEmpty()) {
                     man.m_atts["properties"] = properties;
                 }
-                p.m_manifest.replace(pos, man);
+                p.m_manifest.replace(i, man);
             }
         }
     }
@@ -1680,14 +1678,7 @@ void OPFResource::WriteIdentifier(const QString &metaname, const QString &metava
 
 QString OPFResource::AddModificationDateMeta()
 {
-    QString datetime;
-    QDateTime local(QDateTime::currentDateTime());
-#if QT_VERSION >= QT_VERSION_CHECK(6,5,0)
-    local.setTimeZone(QTimeZone::UTC);
-#else
-    local.setTimeSpec(Qt::UTC);
-#endif
-    datetime = local.toString(Qt::ISODate);
+    const QString datetime = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
 
     QWriteLocker locker(&GetLock());
     QString source = CleanSource::ProcessXML(GetText(),"application/oebps-package+xml");
@@ -1761,13 +1752,7 @@ QString OPFResource::GetOPFDefaultText(const QString &version)
         return TEMPLATE_TEXT.arg(Utility::CreateUUID()).arg(defaultLanguage).arg(tr("[Title here]"));
     }
     // epub 3 set dcterms:modified date time in ISO 8601 format
-    QDateTime local(QDateTime::currentDateTime());
-#if QT_VERSION >= QT_VERSION_CHECK(6,5,0)
-    local.setTimeZone(QTimeZone::UTC);
-#else
-    local.setTimeSpec(Qt::UTC);
-#endif
-    QString datetime = local.toString(Qt::ISODate);
+    const QString datetime = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
     return TEMPLATE3_TEXT.arg(Utility::CreateUUID()).arg(defaultLanguage).arg(tr("[Main title here]")).arg(datetime);
 }
 

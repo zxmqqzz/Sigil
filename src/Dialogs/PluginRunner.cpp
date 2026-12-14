@@ -695,13 +695,17 @@ bool PluginRunner::processResultXML()
                 if (!coff_ok) {
                     vcharoffset = -1;
                 }
-
-                m_validationResults.append(ValidationResult(vtype, attr.value("bookpath").toString(), vlinenumber, vcharoffset, attr.value("message").toString()));
+                QString bookpath = Utility::URLDecodePath(attr.value("bookpath").toString());
+                m_validationResults.append(ValidationResult(vtype, bookpath, vlinenumber, vcharoffset, attr.value("message").toString()));
             }
         }
     }
     if (reader.hasError()) {
-        Utility::DisplayStdErrorDialog(tr("Error Parsing Result XML:  ") + reader.errorString());
+        const QString error = QString(QObject::tr("Error Line: %1 Column %2 - %3")
+                              .arg(reader.lineNumber())
+                              .arg(reader.columnNumber())
+                              .arg(reader.errorString()));
+        Utility::DisplayStdErrorDialog(tr("Error Parsing Result XML:  ") + error);
         m_result = "failed";
         return false;
     }
@@ -728,7 +732,7 @@ bool PluginRunner::checkIsWellFormed()
                 xmlFilesToCheck.append(href);
             } else if (mime == "application/x-dtbncx+xml") {
                 xmlFilesToCheck.append(href);
-            } else if (mime == "application/oebs-page-map+xml") {
+            } else if (mime == "application/oebps-page-map+xml" || mime == "application/vnd.adobe-page-map+xml") {
                 xmlFilesToCheck.append(href);
             } else if (mime == "application/xhtml+xml") {
                 xhtmlFilesToCheck.append(href);
@@ -747,7 +751,7 @@ bool PluginRunner::checkIsWellFormed()
                 xmlFilesToCheck.append(href);
             } else if (mime == "application/x-dtbncx+xml") {
                 xmlFilesToCheck.append(href);
-            } else if (mime == "application/oebs-page-map+xml") {
+            } else if (mime == "application/oebps-page-map+xml" || mime == "application/vnd.adobe-page-map+xml") {
                 xmlFilesToCheck.append(href);
             } else if (mime == "application/xhtml+xml") {
                 xhtmlFilesToCheck.append(href);

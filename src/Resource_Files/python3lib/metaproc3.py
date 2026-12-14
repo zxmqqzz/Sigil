@@ -30,7 +30,7 @@ import os
 from hrefutils import urldecodepart, urlencodepart
 from metadata_utils import xmldecode, buildxml, valid_id, OPFMetadataParser
 from collections import OrderedDict
-
+from bcp47_utils import bcp47_normalize
 import re
 
 _metadata_pattern = re.compile(r'''(<\s*metadata[^>]*>.*<\s*/\s*metadata\s*>\s*)''', re.IGNORECASE | re.MULTILINE | re.DOTALL)
@@ -135,17 +135,11 @@ class MetadataProcessor(object):
                 # strip out extraneous dc namespace defintions on dc tags
                 if "xmlns:dc" in mattr:
                     del mattr["xmlns:dc"]
-                # fix improperly case language entries
+                # normalize case language entries
                 if mname == "dc:language":
                     if not mcontent:
                         mcontent = ""
-                    if not "-" in mcontent:
-                        mcontent = mcontent.lower()
-                    else:
-                        lang, region = mcontent.split("-")
-                        lang = lang.lower()
-                        region = region.upper()
-                        mcontent = lang + "-" + region;
+                    mcontent = bcp47_normalize(mcontent)
                 self.rec.append((mname, mcontent, mattr))
                 id = mattr.get("id",None)
                 if id is not None:
@@ -189,7 +183,8 @@ class MetadataProcessor(object):
                     if scheme is not None:
                         dattr["scheme"] = scheme
                     if prop == "alternate-script":
-                        dattr["altlang"] = rattr["xml:lang"]
+                        altlang = (rattr.get("xml:lang") or "").strip()
+                        dattr["altlang"] = altlang if altlang else "und"
                     self.rec[pos] = (dname, dcontent, dattr)
                     if rid is not None:
                         self.idlst.remove(rid) 
@@ -321,8 +316,8 @@ def set_new_metadata(data, other, idlst, metatag, opfdata):
             rname = "meta"
             rcontent = refines[prop]
             if prop == "alternate-script":
-                if "altlang" in refines:
-                    rattr["xml:lang"] = refines["altlang"]
+                altlang = (refines.get("altlang") or "").strip()
+                rattr["xml:lang"] = altlang if altlang else "und"
             if prop in ["role", "identifier-type", "title-type","collection-type"]:
                 if "scheme" in refines:
                     rattr["scheme"] = refines["scheme"]
